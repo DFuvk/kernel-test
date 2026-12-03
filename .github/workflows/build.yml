@@ -429,6 +429,16 @@ jobs:
             ${{ env.CCACHE_REAL_KEY }}-
 
       - name: Compile Kernel
+        # Inputs/matrix are passed as env vars so the script holds no ${{ }} expressions:
+        # GitHub caps an expression-bearing run: block at 21000 characters.
+        env:
+          KSU_TYPE: ${{ matrix.ksu_type }}
+          BUILD_MODE: ${{ matrix.build_mode }}
+          IN_CUSTOM_NAME: ${{ inputs.custom_name }}
+          IN_SUSFS_COMMIT: ${{ inputs.susfs_commit }}
+          IN_NOMOUNT_COMMIT: ${{ inputs.nomount_commit }}
+          IN_MELT_BLESSING: ${{ inputs.melt_blessing }}
+          IN_PERF_PATCHES: ${{ inputs.perf_patches }}
         run: |
           CLANG_ROOT="${GITHUB_WORKSPACE}/toolchains/llvm-toolchain/bin"
           export PATH="${CLANG_ROOT}:$PATH"
@@ -466,10 +476,10 @@ jobs:
           echo "ccache status before build:"
           ccache -s
 
-          if [[ -n "${{ inputs.custom_name }}" ]]; then
-            KERNEL_NAME="${{ inputs.custom_name }}"
+          if [[ -n "${IN_CUSTOM_NAME}" ]]; then
+            KERNEL_NAME="${IN_CUSTOM_NAME}"
           else
-            KERNEL_NAME="${{ matrix.ksu_type }}"
+            KERNEL_NAME="${KSU_TYPE}"
           fi
 
           echo "KERNEL_NAME=${KERNEL_NAME}" >> $GITHUB_ENV
@@ -478,7 +488,7 @@ jobs:
 
           KSU_DIRS_BEFORE=$(ls -d */ 2>/dev/null | sort || true)
 
-          case "${{ matrix.ksu_type }}" in
+          case "${KSU_TYPE}" in
 
             "None")
               ;;
@@ -488,7 +498,7 @@ jobs:
               ;;
 
             "KernelSU-Next")
-              if [[ "${{ env.SUSFS }}" == true ]]; then
+              if [[ "${SUSFS}" == true ]]; then
                 curl -LSs "https://raw.githubusercontent.com/pershoot/KernelSU-Next/refs/heads/dev-susfs/kernel/setup.sh" | bash -s dev-susfs
               else
                 curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -s dev
@@ -501,7 +511,7 @@ jobs:
 
           esac
 
-          if [[ "${{ matrix.ksu_type }}" != "None" ]]; then
+          if [[ "${KSU_TYPE}" != "None" ]]; then
             KSU_DIRS_AFTER=$(ls -d */ 2>/dev/null | sort || true)
             KSU_DIR=$(comm -13 <(echo "$KSU_DIRS_BEFORE") <(echo "$KSU_DIRS_AFTER") | head -n1 | sed 's:/$::')
 
@@ -519,7 +529,7 @@ jobs:
               KSU_TAG=""
               KSU_CODE=""
 
-              case "${{ matrix.ksu_type }}" in
+              case "${KSU_TYPE}" in
                 "Official-KernelSU")
                   KSU_TAG=$(cd "$KSU_DIR" && git describe --tags --always 2>/dev/null || echo "")
                   [[ -n "$KSU_REV_COUNT" ]] && KSU_CODE=$((30000 + KSU_REV_COUNT))
@@ -546,9 +556,9 @@ jobs:
                 KSU_MANAGER_VERSION="unknown"
               fi
 
-              echo "==> ${{ matrix.ksu_type }}: detected source dir '${KSU_DIR}', version ${KSU_MANAGER_VERSION} (${KSU_MANAGER_COMMIT}) - ${KSU_MANAGER_COMMIT_URL}"
+              echo "==> ${KSU_TYPE}: detected source dir '${KSU_DIR}', version ${KSU_MANAGER_VERSION} (${KSU_MANAGER_COMMIT}) - ${KSU_MANAGER_COMMIT_URL}"
             else
-              echo "==> Could not auto-detect the ${{ matrix.ksu_type }} source dir; KSU Manager version will show as unknown."
+              echo "==> Could not auto-detect the ${KSU_TYPE} source dir; KSU Manager version will show as unknown."
               KSU_MANAGER_VERSION="unknown"
               KSU_MANAGER_COMMIT=""
               KSU_MANAGER_COMMIT_URL=""
@@ -559,11 +569,11 @@ jobs:
             echo "KSU_MANAGER_COMMIT_URL=${KSU_MANAGER_COMMIT_URL}" >> $GITHUB_ENV
           fi
 
-          if [[ "${{ env.SUSFS }}" == true ]]; then
-            if [[ -n "${{ inputs.susfs_commit }}" ]]; then
+          if [[ "${SUSFS}" == true ]]; then
+            if [[ -n "${IN_SUSFS_COMMIT}" ]]; then
               git clone -b gki-android12-5.10 https://gitlab.com/simonpunk/susfs4ksu.git susfs
               cd susfs
-              git checkout "${{ inputs.susfs_commit }}"
+              git checkout "${IN_SUSFS_COMMIT}"
               SUSFS_COMMIT=$(git rev-parse --short HEAD)
               echo "SUSFS_COMMIT=${SUSFS_COMMIT}" >> $GITHUB_ENV
               SUSFS_COMMIT_URL="https://gitlab.com/simonpunk/susfs4ksu/-/commit/${SUSFS_COMMIT}"
@@ -596,7 +606,7 @@ jobs:
 
             # Official KernelSU ships no SUSFS Kconfig/hooks of its own (SUSFS would be silently compiled out).
             # Try the KernelSU-side patch from the susfs repo; dry-run first (and -F0, no fuzz) so a mismatch never half-patches or misplaces hunks.
-            if [[ "${{ matrix.ksu_type }}" == "Official-KernelSU" ]]; then
+            if [[ "${KSU_TYPE}" == "Official-KernelSU" ]]; then
               KSU_SUSFS_PATCH="$PWD/susfs/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
               if [[ -f "$KSU_SUSFS_PATCH" && -n "${KSU_DIR:-}" && -d "${KSU_DIR}" ]]; then
                 # If KernelSU main moved past the revision simonpunk's patch targets, pin KernelSU to the
@@ -663,16 +673,16 @@ jobs:
           # Hiding fixes from WildKernels (ptrace leak + unicode bypass), applied in every mode
           # (VANILLA's SuSFS LKM benefits too), then the optional performance patches.
           echo "::group::WildKernels extras (ptrace/unicode fixes, performance patches)"
-          KP_DIR="${GITHUB_WORKSPACE}/wild-kernel-patches" PERF="${{ inputs.perf_patches }}" \
+          KP_DIR="${GITHUB_WORKSPACE}/wild-kernel-patches" PERF="${IN_PERF_PATCHES}" \
           HELPERS="${PATCH_HELPERS}" \
             bash "${GITHUB_WORKSPACE}/scripts/wild-extras.sh"
           echo "::endgroup::"
 
           # Melt-Blessing runs after SuSFS so the SuSFS patch always lands on an untouched tree;
           # a Melt-Blessing patch that no longer fits is skipped with a warning instead of failing the build.
-          if [[ "${{ inputs.melt_blessing }}" != "off" ]]; then
-            echo "::group::Melt-Blessing patches (${{ inputs.melt_blessing }})"
-            MB_MODE="${{ inputs.melt_blessing }}" \
+          if [[ "${IN_MELT_BLESSING}" != "off" ]]; then
+            echo "::group::Melt-Blessing patches (${IN_MELT_BLESSING})"
+            MB_MODE="${IN_MELT_BLESSING}" \
             MB_DIR="${GITHUB_WORKSPACE}/melt-blessing-patches" \
             PORT_DIR="${GITHUB_WORKSPACE}/patches/melt-blessing" \
             HELPERS="${PATCH_HELPERS}" \
@@ -682,12 +692,12 @@ jobs:
             echo "::endgroup::"
           fi
 
-          if [[ "${{ env.NOMOUNT }}" == true ]]; then
+          if [[ "${NOMOUNT}" == true ]]; then
             echo "::group::NoMount integration"
 
-            if [[ -n "${{ inputs.nomount_commit }}" ]]; then
-              echo "==> NoMount: using custom commit/tag ${{ inputs.nomount_commit }}"
-              curl https://raw.githubusercontent.com/maxsteeel/nomount/refs/heads/master/kernel/setup.sh | bash -s "${{ inputs.nomount_commit }}"
+            if [[ -n "${IN_NOMOUNT_COMMIT}" ]]; then
+              echo "==> NoMount: using custom commit/tag ${IN_NOMOUNT_COMMIT}"
+              curl https://raw.githubusercontent.com/maxsteeel/nomount/refs/heads/master/kernel/setup.sh | bash -s "${IN_NOMOUNT_COMMIT}"
             else
               echo "==> NoMount: using latest commit on master"
               curl https://raw.githubusercontent.com/maxsteeel/nomount/refs/heads/master/kernel/setup.sh | bash -s master
@@ -715,24 +725,24 @@ jobs:
             echo "::endgroup::"
           fi
 
-          if [[ "${{ env.BBG }}" == true ]]; then
+          if [[ "${BBG}" == true ]]; then
             wget -O- https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh | bash
             echo "CONFIG_BBG=y" >> arch/arm64/configs/marble_defconfig
             sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig
           fi
 
-          if [[ "${{ env.REKERNEL_NETLINK }}" == true ]]; then
+          if [[ "${REKERNEL_NETLINK}" == true ]]; then
             git clone --depth=1 https://github.com/Sakion-Team/Re-Kernel.git rekernel-src
             bash rekernel-src/Integrate/patches.sh
             echo "CONFIG_REKERNEL=y" >> arch/arm64/configs/marble_defconfig
             echo "CONFIG_REKERNEL_NETWORK=y" >> arch/arm64/configs/marble_defconfig
           fi
 
-          if [[ "${{ env.REKERNEL_EBPF }}" == true ]]; then
+          if [[ "${REKERNEL_EBPF}" == true ]]; then
             echo "==> Re-Kernel eBPF selected; will build after the kernel Image is ready."
           fi
 
-          if [[ "${{ env.DROIDSPACES }}" == true ]]; then
+          if [[ "${DROIDSPACES}" == true ]]; then
             echo "::group::DroidSpaces integration"
             apply_droidspaces_patch() {
               local patch_file="$1" label="$2"
@@ -770,7 +780,7 @@ jobs:
             echo "::endgroup::"
           fi
 
-          echo "-${KERNEL_NAME}-${{ github.actor }}" > .scmversion
+          echo "-${KERNEL_NAME}-${GITHUB_ACTOR}" > .scmversion
 
           echo "CONFIG_TMPFS_XATTR=y" >> arch/arm64/configs/marble_defconfig
 
@@ -789,7 +799,7 @@ jobs:
           echo "CONFIG_DEBUG_INFO_BTF=y" >> arch/arm64/configs/marble_defconfig
           echo "CONFIG_DEBUG_INFO_BTF_MODULES=y" >> arch/arm64/configs/marble_defconfig
 
-          if [[ "${{ matrix.build_mode }}" == "VANILLA" ]]; then
+          if [[ "${BUILD_MODE}" == "VANILLA" ]]; then
             echo "CONFIG_MODULES=y" >> arch/arm64/configs/marble_defconfig
             echo "CONFIG_KALLSYMS=y" >> arch/arm64/configs/marble_defconfig
             echo "CONFIG_KALLSYMS_ALL=y" >> arch/arm64/configs/marble_defconfig
@@ -807,7 +817,7 @@ jobs:
 
           make O=out marble_defconfig
 
-          if [[ "${{ env.SUSFS }}" == true ]]; then
+          if [[ "${SUSFS}" == true ]]; then
             if grep -q '^CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y' out/.config; then
               echo "==> SUSFS: PRIORITY_UID_FILTER is ON in out/.config"
             else

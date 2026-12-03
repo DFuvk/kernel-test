@@ -599,13 +599,34 @@ jobs:
             if [[ "${{ matrix.ksu_type }}" == "Official-KernelSU" ]]; then
               KSU_SUSFS_PATCH="$PWD/susfs/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
               if [[ -f "$KSU_SUSFS_PATCH" && -n "${KSU_DIR:-}" && -d "${KSU_DIR}" ]]; then
-                if (cd "${KSU_DIR}" && patch -p1 -F0 --batch --dry-run < "$KSU_SUSFS_PATCH" > /tmp/ksu_susfs_dryrun.log 2>&1); then
-                  (cd "${KSU_DIR}" && patch -p1 -F0 --batch < "$KSU_SUSFS_PATCH")
-                  echo "==> SUSFS: applied 10_enable_susfs_for_ksu.patch to ${KSU_DIR}"
-                else
-                  echo "::warning::SUSFS: 10_enable_susfs_for_ksu.patch does not apply cleanly to ${KSU_DIR}; this Official-KernelSU build has no SUSFS"
-                  cat /tmp/ksu_susfs_dryrun.log
-                fi
+                # If KernelSU main moved past the revision simonpunk's patch targets, pin KernelSU to the
+                # newest commit the patch still fits (scripts/ksu-susfs-fit.sh) instead of dropping SUSFS.
+                FIT=$(bash "${GITHUB_WORKSPACE}/scripts/ksu-susfs-fit.sh" "${KSU_DIR}" "$KSU_SUSFS_PATCH" | tail -n1) || true
+                case "$FIT" in
+                  head)
+                    echo "==> SUSFS: applied 10_enable_susfs_for_ksu.patch to ${KSU_DIR}"
+                    ;;
+                  pinned\ *)
+                    PIN_SHA="${FIT#pinned }"
+                    KSU_MANAGER_SHA="$PIN_SHA"
+                    KSU_MANAGER_COMMIT="${PIN_SHA:0:8}"
+                    KSU_MANAGER_COMMIT_URL="${KSU_MANAGER_REPO_URL}/commit/${KSU_MANAGER_COMMIT}"
+                    KSU_TAG=$(cd "$KSU_DIR" && git describe --tags --always 2>/dev/null || echo "")
+                    KSU_CODE=$((30000 + $(cd "$KSU_DIR" && git rev-list --count HEAD)))
+                    KSU_MANAGER_VERSION="${KSU_TAG} (${KSU_CODE})"
+                    {
+                      echo "KSU_MANAGER_SHA=${KSU_MANAGER_SHA}"
+                      echo "KSU_MANAGER_COMMIT=${KSU_MANAGER_COMMIT}"
+                      echo "KSU_MANAGER_COMMIT_URL=${KSU_MANAGER_COMMIT_URL}"
+                      echo "KSU_MANAGER_VERSION=${KSU_MANAGER_VERSION}"
+                    } >> "$GITHUB_ENV"
+                    echo "::warning::SUSFS: KernelSU main is newer than SUSFS supports; pinned Official-KernelSU to ${KSU_MANAGER_COMMIT} ${KSU_MANAGER_VERSION} and applied 10_enable_susfs_for_ksu.patch"
+                    ;;
+                  *)
+                    echo "::warning::SUSFS: 10_enable_susfs_for_ksu.patch fits no recent KernelSU commit; this Official-KernelSU build has no SUSFS"
+                    cat /tmp/ksu_susfs_dryrun.log
+                    ;;
+                esac
               else
                 echo "::warning::SUSFS: KernelSU-side patch or source dir not found; this Official-KernelSU build has no SUSFS"
               fi

@@ -587,7 +587,12 @@ jobs:
             echo "==> SUSFS: detected version ${SUSFS_VERSION_TAG:-unknown} from susfs.h"
 
             cd ..
+            # 5.10.276+ added an error check in vfs_statx() right where the SUSFS fs/stat.c hunk anchors.
+            # Lift it out so SUSFS applies, then put it back on top (scripts/statx-fix.sh).
+            STATX_STATE=$(bash "${GITHUB_WORKSPACE}/scripts/statx-fix.sh" lift)
+            [[ "$STATX_STATE" == lifted ]] && echo "==> SUSFS: temporarily lifted the 5.10.276 vfs_statx error check"
             patch -p1 < 50_add_susfs_in_gki-android12-5.10.patch
+            [[ "$STATX_STATE" == lifted ]] && bash "${GITHUB_WORKSPACE}/scripts/statx-fix.sh" restore
 
             # Official KernelSU ships no SUSFS Kconfig/hooks of its own (SUSFS would be silently compiled out).
             # Try the KernelSU-side patch from the susfs repo; dry-run first (and -F0, no fuzz) so a mismatch never half-patches or misplaces hunks.

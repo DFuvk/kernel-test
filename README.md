@@ -48,13 +48,16 @@ Each run ends in one release named like `5.10.274-Melt-Rebase-20261115_1852`. As
 - `scripts/melt-blessing.sh` — applies ZBlock, MG-LRU-lite, the KCompressd/KShrink removals and the kgsl `__GFP_NORETRY` revert
 - `scripts/wild-extras.sh` — the WildKernels performance patches plus the ptrace and unicode fixes
 - `scripts/ak3-modules.sh` — edits the prebuilt module package in AnyKernel3 so it matches what the patches changed
+- `scripts/statx-fix.sh` — takes the 5.10.276 `vfs_statx()` error check out before the SUSFS patch runs and puts it back afterwards
 - `patches/melt-blessing/` — 5.10 ports of three Melt-Blessing patches, used when the upstream version targets newer code
+- `patches/upstream/` — the upstream `fs/stat.c` change that `statx-fix.sh` lifts
 - `configs/droidspaces-gki.config` — config fragment appended for DroidSpaces builds
 
 ## Notes
 
 - AnyKernel3 comes from my fork (`yudharn/AnyKernel3`, branch `Anykernel3`). It ships prebuilt vendor modules. `ak3-modules.sh` drops `zram.ko` and `zsmalloc.ko` when ZBlock builds them into the image, drops the KShrink modules, and swaps in a rebuilt `msm_kgsl.ko`.
 - DroidSpaces only gets its config fragment when both kABI patches (SYSVIPC and POSIX mqueue) are confirmed in the tree. Without them the extra IPC options can bootloop, so the workflow skips DroidSpaces for that run and says so in the log.
+- 5.10.276 added an error check in `vfs_statx()` exactly where the SUSFS `fs/stat.c` hunk expects to land, which made the SUSFS patch fail. The build lifts that hunk out, applies SUSFS, then restores it. If the function doesn't look the way the script expects after patching, it warns and leaves the check out instead of failing the build.
 - `CONFIG_CFS_BANDWIDTH` and `CONFIG_CGROUP_PIDS` are left out of the config fragment on purpose. They change exported symbol CRCs, and stock vendor modules stop loading.
 - Nothing here flashes anything. The zips are for recovery or a kernel manager.
 - These are test builds. Don't flash one you haven't checked.

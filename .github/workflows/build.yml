@@ -20,7 +20,7 @@ on:
           - melt-rebase
           - Yudharn-melt-rebase
           - yudharn-linux-lts
-          - vibrator-Ido-builtin
+          - vibrator
 
       manager_official_kernelsu:
         description: "Build Official-KernelSU"
